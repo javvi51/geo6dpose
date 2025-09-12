@@ -1,0 +1,8 @@
+numpy
+opencv-python
+PyYAML
+fake-bpy-module
+blenderproc
+ultralytics
+pycocotools
+plyfile

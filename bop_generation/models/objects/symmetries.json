@@ -1,0 +1,40 @@
+{
+    "Baseplate_Part_1": {},
+    "Baseplate_Part_2": {},
+    "BR_Column":{
+        "rotational": {
+            "axis": [0, 0, 1],     
+            "order": 2            
+        }
+    },
+    "M4_Attachment_Square":{
+        "rotational": {
+            "axis": [0, 0, 1],     
+            "order": 2        
+        }
+    },
+    "M4_Attachment_Cylinder":{
+        "rotational": {
+            "axis": [0, 0, 1],     
+            "order": 360           
+        }
+    },
+    "BL_Clip":{
+        "rotational": {
+            "axis": [0, 0, 1],     
+            "order": 2            
+        }
+    },
+    "BR_Connector":{
+        "rotational": {
+            "axis": [0, 0, 1],     
+            "order": 2            
+        }
+    },
+    "TR_Screw_Block":{
+        "rotational": {
+            "axis": [0, 0, 1],     
+            "order": 4          
+        }
+    }
+}
