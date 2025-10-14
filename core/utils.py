@@ -218,4 +218,63 @@ def save_results_to_csv(save_path, results, append=True):
             }
             writer.writerow(row)
 
+def save_ppf_npz(filepath, hash_table, model_points, model_normals, meta):
+    keys = []
+    indices = []
+    alphas = []
+    for k, vlist in hash_table.items():
+        for (i, j, alpha) in vlist:
+            keys.append(k)
+            indices.append((i, j))
+            alphas.append(alpha)
+    np.savez_compressed(filepath,
+        keys=np.array(keys, dtype=np.int32),
+        indices=np.array(indices, dtype=np.int32),
+        alphas=np.array(alphas, dtype=np.float32),
+        model_points=model_points,
+        model_normals=model_normals,
+        meta=np.array([json.dumps(meta)], dtype=object)
+    )
+
+def load_ppf_npz(filepath):
+    data = np.load(filepath, allow_pickle=True)
+    keys = data['keys']
+    indices = data['indices']
+    alphas = data['alphas']
+    model_points = data['model_points']
+    model_normals = data['model_normals']
+    meta = json.loads(data['meta'][0])
+
+    hash_table = {}
+    for k, (ij, alpha) in zip(keys, zip(indices, alphas)):
+        key = tuple(k)
+        if key not in hash_table:
+            hash_table[key] = []
+        i, j = ij
+        hash_table[key].append((i, j, alpha))
+    return hash_table, model_points, model_normals, meta
+
+def interleave_candidates(all_candidates, k_dino, k_ppf):
+    """
+    Interleave two groups of candidates (DINO + PPF) already appended to one list.
+    Works even if lengths differ.
     
+    Example:
+        topk_candidates = []
+        topk_candidates.extend(dino_topk[:10])
+        topk_candidates.extend(ppf_topk[:5])
+        topk_candidates = interleave_candidates(topk_candidates, 10, 5)
+    """
+    if k_dino + k_ppf != len(all_candidates):
+        raise ValueError("Sum of k_dino and k_ppf must equal len(all_candidates)")
+
+    dino = all_candidates[:k_dino]
+    ppf  = all_candidates[k_dino:k_dino + k_ppf]
+
+    interleaved = []
+    for i in range(max(len(dino), len(ppf))):
+        if i < len(dino):
+            interleaved.append(dino[i])
+        if i < len(ppf):
+            interleaved.append(ppf[i])
+    return interleaved

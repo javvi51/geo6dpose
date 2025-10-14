@@ -99,6 +99,26 @@ def fill_depth_nearest(depth):
     depth[zero_ys, zero_xs] = vals[idxs]
     return depth
 
+def plot_k(renderer, topk):
+    fig, axes = plt.subplots(1, len(topk) + 1, figsize=(4*(len(topk)+1), 4))
+
+    # --- Ground truth rendering ---
+    axes[0].imshow(img)
+    axes[0].set_title("Ground Truth")
+    axes[0].axis("off")
+
+    idx=0
+    for T_init in topk:
+        # Render the candidate
+        pred_img = renderer.render(T_init, t_init, depth=False)
+        axes[idx+1].imshow(pred_img)
+        axes[idx+1].set_title(f"Top-{idx+1}")
+        axes[idx+1].axis("off")
+        idx+=1
+
+    plt.tight_layout()
+    plt.show()
+
 #endregion
 
 if __name__ == "__main__":
@@ -107,7 +127,7 @@ if __name__ == "__main__":
     show_depth_matplotlib(depth)'''
 
     #Tryout Embeddings with a real image and a rendered image
-    model3D_folder = "datasets/lmo/models_eval"
+    model3D_folder = "datasets/lmo/models"
     K = get_lm_K()
 
     renderer = OffscreenRenderer(K, 640, 480)
@@ -162,13 +182,16 @@ if __name__ == "__main__":
 
             # Find top-k similar embeddings
             topk_candidates = get_topk_poses_dense(embeddings[obj_list[i]]['p2'].to("cuda"), embeddings[obj_list[i]]['m2'].to("cuda"), embeddings[obj_list[i]]['R'], p1, m1, dim, k=10)
+            plot=True
+            if plot:
+                plot_k(renderer, topk_candidates)
 
             # ICP Alignment
             '''masked_img = cv2.bitwise_and(img, img, mask=mask)
             cv2.imshow('masked rgb', masked_img)
             cv2.waitKey(0)
             cv2.destroyAllWindows()'''
-            T_refined, fitness = icp_refine_from_zbuffer(renderer, K, mask, depth, topk_candidates, t_init, plot=False)
+            T_refined, fitness = icp_refine_from_zbuffer(renderer, K, mask, depth, topk_candidates, t_init, plot=True)
             if T_refined is not False: #Skip empty pcds
                 R_refined, t_refined = T_refined[:3,:3], T_refined[:3, 3]
                 results.append({

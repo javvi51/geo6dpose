@@ -10,6 +10,8 @@ import cv2
 import time
 import json
 from plyfile import PlyData
+from core.utils import sample_fibonacci_grid, depth_to_normals_fast
+from tqdm import tqdm
 
 #region OpenGL Mesh Setup and Rendering
 class OffscreenRenderer:
@@ -129,11 +131,16 @@ class OffscreenRenderer:
         return R_gl, t_gl
     
     def _draw_obj(self):
-        glColor3f(0.6, 0.6, 0.6)
         glBegin(GL_TRIANGLES)
         for i, face in enumerate(self.faces):
             glNormal3fv(self.normals[i])
             for idx in face:
+                if self.colors is not None:
+                    # PLY colors are usually 0–255 uint8
+                    glColor3ubv(self.colors[idx])
+                else:
+                    # fallback to default gray
+                    glColor3f(0.6, 0.6, 0.6)
                 glVertex3fv(self.vertices[idx])
         glEnd()
 
@@ -173,6 +180,13 @@ class OffscreenRenderer:
             vertices = np.stack([v['x'], v['y'], v['z']], axis=-1).astype(np.float32)
             vertices *= scale
 
+            if all(c in v for c in ("red", "green", "blue")):
+                colors = np.stack([v['red'], v['green'], v['blue']], axis=-1).astype(np.uint8)
+            else:
+                colors = None
+            self.colors = colors
+
+
             # Faces (assume triangles)
             f = plydata['face']
             faces = np.stack(f['vertex_indices'], axis=0).astype(np.int32)
@@ -185,6 +199,7 @@ class OffscreenRenderer:
 
         self.vertices, self.faces = mesh_data[0], mesh_data[1]
         self.normals = self._compute_face_normals()
+        
 
         return mesh_data
 
@@ -286,28 +301,90 @@ def composite_renderings_on_img(img, R, t, mesh_data, K, renderer):
 
     return composite_img
 
+def render_candidates(renderer, obj_id, mesh_data, K, angle=30, roll=60, im_size=(400, 400), resize=1, mode='rgb'):
+    
+    def compute_depth(mesh_data, K, target_px_diam):
+        vertices = mesh_data[0]
+        centroid = vertices.mean(axis=0)
+        dists = np.linalg.norm(vertices - centroid[None, :], axis=1)
+        diam = float(2.0 * dists.max())
+
+        f = (K[0, 0] + K[1, 1]) / 2
+        z = (f * diam) / target_px_diam
+        return z
+
+    target_px_diam = min(im_size[0], im_size[1]) - 100
+    z = compute_depth(mesh_data, K, target_px_diam)
+
+    t_init = np.array([0, 0, z * 1000])
+    R_candidates, _ = sample_fibonacci_grid(angle, roll_angle=roll)
+
+    images, depths, rotations = [], [], []
+    for R in tqdm(R_candidates, desc=f"Obj [{obj_id}] Rendering"):
+        if mode == 'rgb':
+            rgb, depth = renderer.render(R, t_init)  # always return both
+            new_size = (int(im_size[0] * resize), int(im_size[1] * resize))
+            rgb, depth = cv2.resize(rgb, new_size), cv2.resize(depth, new_size)
+
+            images.append(rgb)
+            depths.append(depth)
+            rotations.append(R)
+
+        elif mode == 'normals':
+            _, depth = renderer.render(R, t_init)  # get depth too
+            new_size = (int(im_size[0] * resize), int(im_size[1] * resize))
+            depth = cv2.resize(depth, new_size)
+            normals = depth_to_normals_fast(depth, K)
+            normals_img = ((normals + 1) / 2 * 255).astype(np.uint8)
+            images.append(normals_img)
+            depths.append(depth)
+            rotations.append(R)
+
+        elif mode == 'both':
+            rgb, depth = renderer.render(R, t_init)
+            new_size = (int(im_size[0] * resize), int(im_size[1] * resize))
+            rgb, depth = cv2.resize(rgb, new_size), cv2.resize(depth, new_size)
+            normals = depth_to_normals_fast(depth, K)
+            normals_img = ((normals + 1) / 2 * 255).astype(np.uint8)
+
+            images.append(normals_img)
+            depths.append(depth)
+            rotations.append(R)
+
+            images.append(rgb)
+            depths.append(depth)
+            rotations.append(R)
+
+    return images, depths, rotations
+
 #endregion
 
 if __name__ == "__main__":
     
-    width, height = 640, 480
+    width, height = 1280, 960
     
-    with open('datasets/lmo/test/000002/scene_gt.json') as f:
+    with open('datasets/itodd/val/000001/scene_gt.json') as f:
         pose_data = json.load(f)
         R = np.array(pose_data['3'][0]['cam_R_m2c']).reshape(3, 3) 
-        T = np.array(pose_data['3'][0]['cam_t_m2c'])
+        t = np.array(pose_data['3'][0]['cam_t_m2c'])
 
-    with open('datasets/lmo/test/000002/scene_camera.json') as f:
+    with open('datasets/itodd/val/000001/scene_camera.json') as f:
         cam_data = json.load(f)
         K = np.array(cam_data['3']['cam_K']).reshape(3, 3)
     
 
     renderer = OffscreenRenderer(K, width, height)
-    mesh_data = renderer.load_object('datasets/lmo/models_eval/obj_000001.ply', scale=0.001)
-    rgb_image, depth = renderer.render(R, T)
+    mesh_data = renderer.load_object('datasets/itodd/models_eval/obj_000006.ply', scale=0.001)
+    rgb_image, depth = renderer.render(R, t)
     renderer.cleanup()
 
-    cv2.imshow("Rendered Image", rgb_image)
+    '''
+    from bop_toolkit.bop_toolkit_lib.renderer import create_renderer
+    renderer = create_renderer(width, height, renderer_type= "vispy")
+    renderer.add_object(1, 'datasets/lmo/models_eval/obj_000001.ply')
+    rgb_image, depth = renderer.render_object(1, R, t, K)'''
+
+    cv2.imshow("Rendered Image", rgb_image[..., ::-1]  )
     cv2.imshow("Depth Image", depth)
     cv2.waitKey(0)
     cv2.destroyAllWindows()
