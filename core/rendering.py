@@ -10,8 +10,7 @@ import cv2
 import time
 import json
 from plyfile import PlyData
-from core.utils import sample_fibonacci_grid, depth_to_normals_fast
-from tqdm import tqdm
+from core.utils import sample_fibonacci_grid, clean_depth, pose_dist
 
 #region OpenGL Mesh Setup and Rendering
 class OffscreenRenderer:
@@ -23,6 +22,8 @@ class OffscreenRenderer:
         self.near = 0.01
         self.far = 1000
         self.fbo, self.color_tex, self.depth_rb = self._init_opengl()
+        self.uvs = None
+        self.texture = None
 
     def _init_glfw(self):
         if not glfw.init():
@@ -131,18 +132,42 @@ class OffscreenRenderer:
         return R_gl, t_gl
     
     def _draw_obj(self):
-        glBegin(GL_TRIANGLES)
-        for i, face in enumerate(self.faces):
-            glNormal3fv(self.normals[i])
-            for idx in face:
-                if self.colors is not None:
-                    # PLY colors are usually 0–255 uint8
-                    glColor3ubv(self.colors[idx])
-                else:
-                    # fallback to default gray
-                    glColor3f(0.6, 0.6, 0.6)
-                glVertex3fv(self.vertices[idx])
-        glEnd()
+        if self.texture is not None:
+            if hasattr(self, "_tex_id"):
+                glDeleteTextures([self._tex_id])
+                del self._tex_id
+
+            glEnable(GL_TEXTURE_2D)
+            self._tex_id = glGenTextures(1)
+            glBindTexture(GL_TEXTURE_2D, self._tex_id)
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, self.texture.shape[1], self.texture.shape[0], 0,
+                        GL_RGB, GL_UNSIGNED_BYTE, self.texture)
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR)
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
+            glBegin(GL_TRIANGLES)
+
+            for i, face in enumerate(self.faces):
+                glNormal3fv(self.normals[i])
+                for idx in face:
+                    u, v = self.uvs[idx]
+                    glTexCoord2f(u, 1.0 - v)  # OpenGL origin is bottom-left
+                    glVertex3fv(self.vertices[idx])
+            glEnd()
+            glDisable(GL_TEXTURE_2D)
+
+        else:
+            glBegin(GL_TRIANGLES)
+            for i, face in enumerate(self.faces):
+                glNormal3fv(self.normals[i])
+                for idx in face:
+                    if self.colors is not None:
+                        # PLY colors are usually 0–255 uint8
+                        glColor3ubv(self.colors[idx])
+                    else:
+                        # fallback to default gray
+                        glColor3f(0.6, 0.6, 0.6)
+                    glVertex3fv(self.vertices[idx])
+            glEnd()
 
     def _compute_face_normals(self):
         normals = []
@@ -182,6 +207,23 @@ class OffscreenRenderer:
 
             if all(c in v for c in ("red", "green", "blue")):
                 colors = np.stack([v['red'], v['green'], v['blue']], axis=-1).astype(np.uint8)
+
+            elif 'texture_u' in v and 'texture_v' in v:
+                # UV-textured mesh
+                texture_file = None
+                for line in open(obj_path, 'r'):
+                    if 'TextureFile' in line:
+                        texture_file = line.strip().split()[-1]
+                        break
+
+                if texture_file is not None:
+                    texture_path = os.path.join(os.path.dirname(obj_path), texture_file)
+                    self.texture = cv2.cvtColor(cv2.imread(texture_path), cv2.COLOR_BGR2RGB)
+
+                    # Map UV
+                    self.uvs = np.stack([v['texture_u'], v['texture_v']], axis=-1).astype(np.float32)
+                    colors=None
+
             else:
                 colors = None
             self.colors = colors
@@ -264,44 +306,34 @@ class OffscreenRenderer:
         glDeleteRenderbuffers(1, [self.depth_rb])
         glfw.terminate()
 
-def composite_renderings_on_img(img, R, t, mesh_data, K, renderer):
+def composite_renderings_on_img(img, T, renderer, color=(0, 255, 0), thickness=2):
     """
-    Composite the rendered images on the original image.
+    Draws the rendered object's contour in green over the input image.
     
     Args:
-        img (np.ndarray): Original image.
-        poses (list): List of poses containing rotation and translation.
-        K (np.ndarray): Camera intrinsic matrix.
-        image_size (tuple): Size of the output image.
+        img (np.ndarray): Original RGB image (H, W, 3).
+        T (np.ndarray): 4x4 pose matrix.
+        renderer: Renderer object with .render(R, t, depth=False) → RGB image.
+        color (tuple): Contour color in BGR (default: green).
+        thickness (int): Contour line thickness.
     
     Returns:
-        composite_img (np.ndarray): Composite image.
+        composite_img (np.ndarray): Original image with contour overlay.
     """
-   
-    # Render
-    rgb, _= renderer.render(mesh_data, R, t, K)
-    rgb = (rgb * 255).astype(np.uint8)
+    # --- 1. Render the object ---
+    rgb, depth = renderer.render(T[:3, :3], T[:3, 3])
+    mask = (depth > 0).astype(np.uint8) * 255
 
-    # Convert to grayscale to detect brightness
-    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+    # --- 3. Find contours ---
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
 
-    # Create mask: object pixels are significantly brighter than background (~35)
-    mask = (gray < 200).astype(np.uint8)  # Tune 45 based on testing
-
-    # Optional: visualize mask
-    '''cv2.imshow('RGB', rgb)
-    cv2.imshow('Mask', mask * 255)
-    cv2.waitKey(0)
-    cv2.destroyAllWindows()'''
-    # Blend only where object is present
+    # --- 4. Overlay contours on a copy of the original image ---
     composite_img = img.copy()
-    composite_img[mask == 1] = (
-        0.5 * img[mask == 1] + 0.5 * rgb[mask == 1]
-    ).astype(np.uint8)
+    cv2.drawContours(composite_img, contours, -1, color, thickness)
 
     return composite_img
 
-def render_candidates(renderer, obj_id, mesh_data, K, angle=30, roll=60, im_size=(400, 400), resize=1, mode='rgb'):
+def render_candidates(renderer, mesh_data, K, angle=30, roll=60, im_size=(480, 480)):
     
     def compute_depth(mesh_data, K, target_px_diam):
         vertices = mesh_data[0]
@@ -313,76 +345,46 @@ def render_candidates(renderer, obj_id, mesh_data, K, angle=30, roll=60, im_size
         z = (f * diam) / target_px_diam
         return z
 
-    target_px_diam = min(im_size[0], im_size[1]) - 100
+    target_px_diam = min(im_size) - 100
     z = compute_depth(mesh_data, K, target_px_diam)
-
     t_init = np.array([0, 0, z * 1000])
+
+    T_init = np.eye(4)
+    T_init[:3, 3] = t_init
+
     R_candidates, _ = sample_fibonacci_grid(angle, roll_angle=roll)
-
-    images, depths, rotations = [], [], []
-    for R in tqdm(R_candidates, desc=f"Obj [{obj_id}] Rendering"):
-        if mode == 'rgb':
-            rgb, depth = renderer.render(R, t_init)  # always return both
-            new_size = (int(im_size[0] * resize), int(im_size[1] * resize))
-            rgb, depth = cv2.resize(rgb, new_size), cv2.resize(depth, new_size)
-
-            images.append(rgb)
-            depths.append(depth)
-            rotations.append(R)
-
-        elif mode == 'normals':
-            _, depth = renderer.render(R, t_init)  # get depth too
-            new_size = (int(im_size[0] * resize), int(im_size[1] * resize))
-            depth = cv2.resize(depth, new_size)
-            normals = depth_to_normals_fast(depth, K)
-            normals_img = ((normals + 1) / 2 * 255).astype(np.uint8)
-            images.append(normals_img)
-            depths.append(depth)
-            rotations.append(R)
-
-        elif mode == 'both':
-            rgb, depth = renderer.render(R, t_init)
-            new_size = (int(im_size[0] * resize), int(im_size[1] * resize))
-            rgb, depth = cv2.resize(rgb, new_size), cv2.resize(depth, new_size)
-            normals = depth_to_normals_fast(depth, K)
-            normals_img = ((normals + 1) / 2 * 255).astype(np.uint8)
-
-            images.append(normals_img)
-            depths.append(depth)
-            rotations.append(R)
-
-            images.append(rgb)
-            depths.append(depth)
-            rotations.append(R)
-
-    return images, depths, rotations
+    views = []
+    for R in R_candidates:
+        rgb, depth = renderer.render(R, t_init)
+        '''cv2.imshow('temp', rgb[..., ::-1])
+        cv2.waitKey(0)
+        cv2.destroyAllWindows()'''
+        depth = clean_depth(depth)
+        mask = (depth > 0).astype(np.uint8) * 255
+        T = T_init.copy(); T[:3, :3] = R
+        views.append((rgb.copy(), depth, mask, T))
+    '''cv2.imshow('temp', rgb[..., ::-1])
+    cv2.waitKey(0)
+    cv2.destroyAllWindows()'''
+    pose_dis = pose_dist(R_candidates)
+    return views, pose_dis
 
 #endregion
 
 if __name__ == "__main__":
     
-    width, height = 1280, 960
+    from core.utils import load_camera_parameters
+    K, depth_scale, width, height = load_camera_parameters(f"datasets/tless/camera.json")
     
-    with open('datasets/itodd/val/000001/scene_gt.json') as f:
+    with open('datasets/tless/test_primesense/000001/scene_gt.json') as f:
         pose_data = json.load(f)
-        R = np.array(pose_data['3'][0]['cam_R_m2c']).reshape(3, 3) 
-        t = np.array(pose_data['3'][0]['cam_t_m2c'])
-
-    with open('datasets/itodd/val/000001/scene_camera.json') as f:
-        cam_data = json.load(f)
-        K = np.array(cam_data['3']['cam_K']).reshape(3, 3)
-    
+        R = np.array(pose_data['1'][1]['cam_R_m2c']).reshape(3, 3) 
+        t = np.array(pose_data['1'][1]['cam_t_m2c'])
 
     renderer = OffscreenRenderer(K, width, height)
-    mesh_data = renderer.load_object('datasets/itodd/models_eval/obj_000006.ply', scale=0.001)
+    mesh_data = renderer.load_object('datasets/tless/models_eval/obj_000025.ply', scale=0.001)
     rgb_image, depth = renderer.render(R, t)
     renderer.cleanup()
-
-    '''
-    from bop_toolkit.bop_toolkit_lib.renderer import create_renderer
-    renderer = create_renderer(width, height, renderer_type= "vispy")
-    renderer.add_object(1, 'datasets/lmo/models_eval/obj_000001.ply')
-    rgb_image, depth = renderer.render_object(1, R, t, K)'''
 
     cv2.imshow("Rendered Image", rgb_image[..., ::-1]  )
     cv2.imshow("Depth Image", depth)

@@ -4,128 +4,40 @@ import csv
 import cv2
 import json
 from scipy.spatial.transform import Rotation
+from collections import defaultdict
 
-def depth_to_normals_fast(masked_depth: np.ndarray, K: np.ndarray) -> np.ndarray:
+def load_camera_parameters(json_path='datasets/lmo/camera.json'):
     """
-    Approximate normals from depth map using finite differences.
-    
+    Load camera intrinsics and other parameters from a BOP-style JSON file.
+
     Args:
-        masked_depth: (H, W) depth map in meters
-        K: (3,3) intrinsic matrix [[fx, 0, cx], [0, fy, cy], [0,0,1]]
-    
+        json_path (str): Path to the camera JSON file.
+
     Returns:
-        normals: (H, W, 3) float32 normals in [-1,1], (0,0,0) where invalid
+        K (np.ndarray): 3x3 camera intrinsic matrix.
+        depth_scale (float): Depth scaling factor.
+        width (int): Image width in pixels.
+        height (int): Image height in pixels.
     """
-    fx, fy = K[0, 0], K[1, 1]
-    cx, cy = K[0, 2], K[1, 2]
-    H, W = masked_depth.shape
-    
-    # Compute depth gradients
-    dzdx = cv2.Sobel(masked_depth, cv2.CV_64F, 1, 0, ksize=3)
-    dzdy = cv2.Sobel(masked_depth, cv2.CV_64F, 0, 1, ksize=3)
-    
-    # Pixel grid
-    u, v = np.meshgrid(np.arange(W), np.arange(H))
-    
-    Z = masked_depth
-    X = (u - cx) * Z / fx
-    Y = (v - cy) * Z / fy
-    
-    # Partial derivatives of 3D point wrt u,v
-    dXdu = (Z / fx) + ((u - cx) / fx) * dzdx
-    dYdu = ((v - cy) / fy) * dzdx
-    dZdu = dzdx
-    
-    dXdv = ((u - cx) / fx) * dzdy
-    dYdv = (Z / fy) + ((v - cy) / fy) * dzdy
-    dZdv = dzdy
-    
-    # Cross product → normal
-    Nx = dYdu * dZdv - dZdu * dYdv
-    Ny = dZdu * dXdv - dXdu * dZdv
-    Nz = dXdu * dYdv - dYdu * dXdv
-    
-    normals = np.stack([Nx, Ny, Nz], axis=-1)
-    
-    # Normalize
-    norm = np.linalg.norm(normals, axis=2, keepdims=True) + 1e-8
-    normals /= norm
-    
-    # Mask invalid depth
-    normals[Z <= 0] = 0
-    return normals.astype(np.float32)
+    with open(json_path, 'r') as f:
+        data = json.load(f)
 
-def get_lm_K(lm_path='datasets/lmo/test/000002/scene_camera.json'):
-    with open(lm_path) as f:
-        cam_data = json.load(f)
-        K = np.array(cam_data['3']['cam_K']).reshape(3, 3)
-    return K
+    fx = data['fx']
+    fy = data['fy']
+    cx = data['cx']
+    cy = data['cy']
+    depth_scale = data['depth_scale']
+    width = data['width']
+    height = data['height']
 
-def get_itodd_K(itodd_path='datasets/itodd/test/000001/scene_camera.json', image_id=1):
-    with open(itodd_path) as f:
-        cam_data = json.load(f)
-        K = np.array(cam_data[str(image_id)]['cam_K']).reshape(3, 3)
-    return K
+    # Construct intrinsic matrix
+    K = np.array([
+        [fx, 0,  cx],
+        [0,  fy, cy],
+        [0,  0,  1]
+    ], dtype=float)
 
-def compute_t_init(depth, bbox_center, diameter, K):
-
-    def get_valid_depth(depth, center, max_radius=30):
-        """
-        Finds the nearest non-zero depth around the given center pixel.
-        
-        depth: (H, W) depth map
-        center: (x, y) pixel coordinates
-        max_radius: search radius in pixels
-        """
-        cx, cy = center
-        if depth[cy, cx] > 0:
-            return depth[cy, cx]
-
-        H, W = depth.shape
-        for r in range(1, max_radius+1):
-            # Create a square window around the center
-            x_min, x_max = max(0, cx-r), min(W, cx+r+1)
-            y_min, y_max = max(0, cy-r), min(H, cy+r+1)
-            window = depth[y_min:y_max, x_min:x_max]
-
-            # Mask non-zero values
-            non_zero = window[window > 0]
-            if non_zero.size > 0:
-                return np.min(non_zero)  # closest depth
-
-        return 0  # fallback if no valid depth found
-
-    def estimate_T(depth, K, bbox_center):
-        """
-        Estimate translation vector T based on depth and bounding box.
-        
-        Args:
-            depth (float): Depth value.
-            K (np.ndarray): Camera intrinsic matrix.
-            bbox (tuple): Bounding box coordinates (x_min, y_min, x_max, y_max).
-        
-        Returns:
-            T (np.ndarray): Translation vector.
-        """
-        center_x = bbox_center[0]
-        center_y = bbox_center[1]    
-        # Compute T based on depth and bounding box center
-        T = np.array([
-            (center_x - K[0, 2]) * depth / K[0, 0],
-            (center_y - K[1, 2]) * depth / K[1, 1],
-            depth
-        ])
-        
-        return T
-
-    depth_coord = get_valid_depth(depth, bbox_center)
-
-    if depth_coord == 0:
-        return (0,0,0)
-
-    t_init = estimate_T(depth_coord, K, bbox_center)
-    t_init[2] += diameter / 3 #Adjust depth surface -> geocenter depth
-    return t_init
+    return K, depth_scale, width, height
 
 def sample_fibonacci_grid(geod_dis=30, roll_angle=60):
         """
@@ -180,6 +92,15 @@ def sample_fibonacci_grid(geod_dis=30, roll_angle=60):
 
         return rotations, np.array(points)
 
+def pose_dist(Rs):
+    N = len(Rs)
+    ang_dist = np.zeros((N, N), dtype=np.float32)
+    for i in range(N):
+        for j in range(i + 1, N):
+            a = rot_angle(Rs[i], Rs[j])
+            ang_dist[i, j] = ang_dist[j, i] = a
+    return ang_dist
+
 def save_results_to_csv(save_path, results, append=True):
     """
     Save pose estimation results to a CSV file.
@@ -218,63 +139,276 @@ def save_results_to_csv(save_path, results, append=True):
             }
             writer.writerow(row)
 
-def save_ppf_npz(filepath, hash_table, model_points, model_normals, meta):
-    keys = []
-    indices = []
-    alphas = []
-    for k, vlist in hash_table.items():
-        for (i, j, alpha) in vlist:
-            keys.append(k)
-            indices.append((i, j))
-            alphas.append(alpha)
-    np.savez_compressed(filepath,
-        keys=np.array(keys, dtype=np.int32),
-        indices=np.array(indices, dtype=np.int32),
-        alphas=np.array(alphas, dtype=np.float32),
+def detect_extension(test_folder, test_tgts):
+    scene_id = test_tgts[0]["scene_id"]
+    rgb_f = os.path.join(test_folder, f"{scene_id:06d}", "rgb")
+    depth_f = os.path.join(test_folder, f"{scene_id:06d}", "depth")
+    rgb_ext = next(os.path.splitext(f)[1] for f in os.listdir(rgb_f) if not f.startswith('.'))
+    depth_ext = next(os.path.splitext(f)[1] for f in os.listdir(depth_f) if not f.startswith('.'))
+    return rgb_ext, depth_ext
+   
+def build_target_index(test_tgts):
+    """
+    Build mapping:
+    (scene_id, im_id) → list of object IDs (one per visible instance).
+    Handles inst_count > 1.
+    """
+    tgt_index = defaultdict(list)
+    for entry in test_tgts:
+        key = (entry["scene_id"], entry["im_id"])
+        obj_id = entry["obj_id"]
+        count = entry.get("inst_count", 1)
+        tgt_index[key].extend([obj_id] * count)  # repeat for each instance
+    return tgt_index
+
+def clean_depth(depth):
+    depth_norm = depth / np.max(depth)
+    depth_dx = cv2.Sobel(depth_norm, cv2.CV_32F, 1, 0, ksize=3)
+    depth_dy = cv2.Sobel(depth_norm, cv2.CV_32F, 0, 1, ksize=3)
+    depth_grad = np.sqrt(depth_dx**2 + depth_dy**2)
+
+    # Threshold to keep smooth (non-edge) pixels
+    depth_grad_mask = depth_grad < 0.99
+    clean_depth = depth.copy()
+    clean_depth[~depth_grad_mask] = 0
+    return clean_depth
+
+def get_bbox(mask):
+    ys, xs = np.nonzero(mask)
+
+    if len(xs) == 0 or len(ys) == 0:
+        return None  # no foreground
+
+    xmin, xmax = xs.min(), xs.max()
+    ymin, ymax = ys.min(), ys.max()
+
+    return int(xmin), int(ymin), int(xmax - xmin), int(ymax - ymin)
+
+def rot_angle(Ra, Rb):
+    R_rel = Ra @ Rb.T
+    val = np.clip((np.trace(R_rel) - 1.0) / 2.0, -1.0, 1.0)
+    return np.arccos(val)
+
+#PPF Utils
+def save_ppf_npz(filepath, hash_keys, hash_vals, model_points, meta):
+    """
+    Save preprocessed NumPy hash table for PPF (Numba-friendly).
+    hash_keys: (n_keys, key_dim) int32
+    hash_vals: (n_keys, max_entries, 3) float32
+    """
+    np.savez_compressed(
+        filepath,
+        hash_keys=hash_keys,
+        hash_vals=hash_vals,
         model_points=model_points,
-        model_normals=model_normals,
         meta=np.array([json.dumps(meta)], dtype=object)
     )
 
 def load_ppf_npz(filepath):
+    """
+    Load preprocessed NumPy hash table for PPF (Numba-friendly).
+    Returns: hash_keys, hash_vals, model_points, meta
+    """
     data = np.load(filepath, allow_pickle=True)
-    keys = data['keys']
-    indices = data['indices']
-    alphas = data['alphas']
+    hash_keys = data['hash_keys']
+    hash_vals = data['hash_vals']
     model_points = data['model_points']
-    model_normals = data['model_normals']
     meta = json.loads(data['meta'][0])
+    return hash_keys, hash_vals, model_points, meta
 
-    hash_table = {}
-    for k, (ij, alpha) in zip(keys, zip(indices, alphas)):
-        key = tuple(k)
-        if key not in hash_table:
-            hash_table[key] = []
-        i, j = ij
-        hash_table[key].append((i, j, alpha))
-    return hash_table, model_points, model_normals, meta
+#Dino Utils
 
-def interleave_candidates(all_candidates, k_dino, k_ppf):
+def draw_uv_points(image, uv_points, color=(0, 255, 0), radius=1, thickness=-1, copy=True, label=None):
     """
-    Interleave two groups of candidates (DINO + PPF) already appended to one list.
-    Works even if lengths differ.
+    Draws UV (pixel) points on top of an image.
+
+    Args:
+        image: np.ndarray (H, W, 3) RGB or BGR image
+        uv_points: np.ndarray (N, 2) array of (u, v) pixel coordinates
+        color: tuple (B, G, R) color for the points
+        radius: int, radius of each circle
+        thickness: -1 for filled circle
+        copy: whether to copy image before drawing
+        label: optional text to draw in corner
+    Returns:
+        img_vis: np.ndarray with points drawn
+    """
+    if image.dtype != np.uint8:
+        image = (image * 255).astype(np.uint8)
+    img_vis = image.copy() if copy else image
+
+    # Convert to int pixel coordinates
+    uv_int = np.round(uv_points).astype(int)
+    h, w = img_vis.shape[:2]
+
+    for (u, v) in uv_int:
+        if 0 <= u < w and 0 <= v < h:
+            cv2.circle(img_vis, (u, v), radius, color, thickness)
+
+    if label is not None:
+        cv2.putText(img_vis, label, (10, 30), cv2.FONT_HERSHEY_SIMPLEX,
+                    1.0, (255, 255, 255), 2, cv2.LINE_AA)
+
+    cv2.imshow('whatever', img_vis)
+    cv2.waitKey(0)
+    cv2.destroyAllWindows()
+
+def project_pts(image, corr_crop, depth, K, res_utils, depth_median, diameter, scale=0.001, ):
+
+    uv_scaled, _ = cv2.projectPoints(corr_crop, np.zeros(3), np.zeros(3), res_utils["K_scaled"], distCoeffs=None)
+    uv_scaled = uv_scaled.reshape(-1, 2).astype(np.float64) 
+
+    #UV_scaled adjusted to the big img_scaled
+    uv_scaled[:, 0] += res_utils["crop_xy"][0]
+    uv_scaled[:, 1] += res_utils["crop_xy"][1]
+
+    #Scale down
+    uv_orig = uv_scaled/res_utils["scale_factor"]
+    #draw_uv_points(image, uv_orig)
+
+    fx, fy = K[0, 0], K[1, 1]
+    cx, cy = K[0, 2], K[1, 2]
+
+    u = uv_orig[..., 0].astype(np.int32)
+    v = uv_orig[..., 1].astype(np.int32)
+    z = depth[v,u]* scale
+
+    inlier_mask = (z >= depth_median - diameter) & (z <= depth_median + diameter) & (z > 0)
+    z_clipped = z.copy()
+    z_clipped[~inlier_mask] = depth_median
+    z_clipped = z_clipped 
+
+    x = (u - cx) * z_clipped / fx
+    y = (v - cy) * z_clipped / fy
+
+    return np.stack((x, y, z_clipped), axis=-1)
+
+def transform_points_inverse(points, T, scale=0.001):
+    """
+    Apply the inverse of a 4x4 transform matrix T to 3D points.
+    Converts points from template/world → model/camera coordinates.
+
+    Args:
+        points: (N, 3) array of 3D points
+        T: (4, 4) transform matrix (model → template)
+
+    Returns:
+        (N, 3) array of transformed 3D points
+    """
+    R, t = T[:3, :3], T[:3, 3] * scale
+    R_inv = R.T
+    t_inv = -R_inv @ t
+    T_inv = np.eye(4)
+    T_inv[:3, :3], T_inv[:3, 3] = R_inv, t_inv
+
+    points_h = np.c_[points, np.ones(len(points))]
+    return (T_inv @ points_h.T).T[:, :3]
+
+#Fuse Correspondences
+def check_corr_consistency(corr_model, corr_scene, sample_size=200, tol=0.01):
+    n = len(corr_model)
+    if n < 3:
+        return 0.0  # too few points
+
+    idxs = np.random.choice(n, min(sample_size, n), replace=False)
+    diffs = []
+
+    for i in range(len(idxs) - 1):
+        a, b = idxs[i], idxs[i + 1]
+        dm = np.linalg.norm(corr_model[a] - corr_model[b])
+        ds = np.linalg.norm(corr_scene[a] - corr_scene[b])
+        if dm < 1e-6 or ds < 1e-6:
+            continue
+        diffs.append(abs(dm - ds))
+
+    diffs = np.array(diffs)
+    return np.mean(diffs < tol)
+
+def fuse_corresp(diameter, corr_model_dino, corr_scene_dino, w_dino, corr_model_ppf, corr_scene_ppf, w_ppf):
+    """
+    Fuse two sets of correspondences (e.g., DINO + PPF).
+
+    Args:
+        corr_model_dino: (N1, 3) array of 3D model points (from DINO)
+        corr_scene_dino: (N1, 3) array of 3D scene points (from DINO)
+        corr_model_ppf:  (N2, 3) array of 3D model points (from PPF)
+        corr_scene_ppf:  (N2, 3) array of 3D scene points (from PPF)
+
+    Returns:
+        corr_scene_fused: (N1 + N2, 3) fused scene points
+        corr_model_fused: (N1 + N2, 3) fused model points
+    """
     
-    Example:
-        topk_candidates = []
-        topk_candidates.extend(dino_topk[:10])
-        topk_candidates.extend(ppf_topk[:5])
-        topk_candidates = interleave_candidates(topk_candidates, 10, 5)
+    # Check geometric consistency for correspondences, build a consistency ratio 0-1
+    # Multiply consistency ratio with normalized votes (ppf) and sim (dino)
+    if len(corr_model_dino) > 3:
+        r_dino = check_corr_consistency(corr_model_dino, corr_scene_dino, tol=0.05*diameter)
+        g_dino = w_dino * r_dino
+    else:
+        r_dino = 0.0
+        g_dino = []
+
+    if len(corr_model_ppf) > 3:  
+        r_ppf = check_corr_consistency(corr_model_ppf, corr_scene_ppf, tol=0.05*diameter)
+        g_ppf = w_ppf * r_ppf
+    else:
+        r_ppf = 0.0
+        g_ppf = []
+
+    #Concatenate and normalize
+    g_fused = np.concatenate([g_dino, g_ppf], axis=0) if len(g_dino) or len(g_ppf) else np.array([], dtype=np.float32)
+    if len(g_fused):
+        g_fused = g_fused / (np.max(g_fused) + 1e-6)
+
+    # Ensure arrays are numpy and 2D
+    corr_model_dino = np.asarray(corr_model_dino).reshape(-1, 3)
+    corr_scene_dino = np.asarray(corr_scene_dino).reshape(-1, 3)
+    corr_model_ppf  = np.asarray(corr_model_ppf).reshape(-1, 3)
+    corr_scene_ppf  = np.asarray(corr_scene_ppf).reshape(-1, 3)
+
+    # Concatenate along first axis
+    corr_model_fused = np.concatenate([corr_model_dino, corr_model_ppf], axis=0)
+    corr_scene_fused = np.concatenate([corr_scene_dino, corr_scene_ppf], axis=0)
+
+    return corr_scene_fused, corr_model_fused, g_fused, r_dino, r_ppf
+
+# RANSAC failsafe
+
+def failsafe_pose(T_ransac, topk_candi, bbox, K, error, depth_median, scale =0.001):
     """
-    if k_dino + k_ppf != len(all_candidates):
-        raise ValueError("Sum of k_dino and k_ppf must equal len(all_candidates)")
+    If RANSAC pose fails (identity), fall back to template-based pose.
 
-    dino = all_candidates[:k_dino]
-    ppf  = all_candidates[k_dino:k_dino + k_ppf]
+    Args:
+        T_ransac (np.ndarray): 4x4 transformation from RANSAC.
+        topk_candi (list[np.ndarray]): List of 4x4 template poses (sorted by confidence).
+        depth_map (np.ndarray): Depth map.
+        bbox_center (tuple): (cx, cy).
+        K (np.ndarray): Camera intrinsics.
 
-    interleaved = []
-    for i in range(max(len(dino), len(ppf))):
-        if i < len(dino):
-            interleaved.append(dino[i])
-        if i < len(ppf):
-            interleaved.append(ppf[i])
-    return interleaved
+    Returns:
+        np.ndarray: Final 4x4 transformation.
+    """
+
+    
+
+    # Check if RANSAC pose is valid (not identity or degenerate)
+    if isinstance(error, int): #Inliers
+        if error > 3:
+            return T_ransac
+    elif error < 0.5: #WAE
+        return T_ransac  # okey pose
+
+    # --- Fallback ---
+    T_fallback = topk_candi.cpu().numpy().copy()
+    bbox_center = (int(bbox[0] + bbox[2]/ 2), int(bbox[1] + bbox[3]/ 2))
+    z = depth_median / scale
+    fx, fy = K[0, 0], K[1, 1]
+    px, py = K[0, 2], K[1, 2]
+
+    X = (bbox_center[0] - px) * z / fx
+    Y = (bbox_center[1] - py) * z / fy
+    t_est = np.array([X, Y, z], dtype=np.float32)
+    # Replace translation with estimated one
+    T_fallback[:3, 3] = t_est
+    return T_fallback
+

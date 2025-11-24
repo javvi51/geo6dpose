@@ -1,10 +1,10 @@
-bop_generation/models/hdris
-bop_generation/examples
+bop_generation
 datasets
-yolo/datasets
+yolo
 yolo11n.pt
 runs
 __pycache__
 .env
 bop_toolkit
 results
+paper_images

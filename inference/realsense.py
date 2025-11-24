@@ -7,7 +7,7 @@ import pickle
 from core.rendering import OffscreenRenderer, composite_renderings_on_img
 from core.utils import compute_t_init
 from core.dino import load_dinov3, embed_real_img_close_view, get_topk_poses_dense
-from core.icp_refiner import icp_refine_from_zbuffer
+from core.pcd_registration import icp_refine_from_zbuffer
 from yolo.yolo_utils import load_yolo_model, perform_yolo_inference, yolo_contour_to_mask
 
 def get_rs_K(pipe):
