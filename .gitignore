@@ -1,5 +1,4 @@
-bop_generation/examples
-bop_generation/models
+bop_generation
 datasets
 yolo
 yolo11n.pt
@@ -8,4 +7,5 @@ __pycache__
 .env
 bop_toolkit
 results
+test_000006.pt
 paper_images
