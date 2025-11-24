@@ -1,4 +1,5 @@
-bop_generation
+bop_generation/examples
+bop_generation/models
 datasets
 yolo
 yolo11n.pt
