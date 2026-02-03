@@ -374,19 +374,66 @@ def render_candidates(renderer, mesh_data, K, angle=30, roll=60, im_size=(480, 4
 if __name__ == "__main__":
     
     from core.utils import load_camera_parameters
-    K, depth_scale, width, height = load_camera_parameters(f"datasets/tless/camera.json")
+    K, depth_scale, width, height = load_camera_parameters(f"datasets/ycbv/camera.json")
     
-    with open('datasets/tless/test_primesense/000001/scene_gt.json') as f:
+    with open('datasets/ycbv/test/000059/scene_gt.json') as f:
         pose_data = json.load(f)
-        R = np.array(pose_data['1'][1]['cam_R_m2c']).reshape(3, 3) 
-        t = np.array(pose_data['1'][1]['cam_t_m2c'])
+        R = np.array(pose_data['1'][4]['cam_R_m2c']).reshape(3, 3) 
+        t = np.array(pose_data['1'][4]['cam_t_m2c'])
 
     renderer = OffscreenRenderer(K, width, height)
-    mesh_data = renderer.load_object('datasets/tless/models_eval/obj_000025.ply', scale=0.001)
+    mesh_data = renderer.load_object('datasets/ycbv/models_eval/obj_000015.ply', scale=0.001)
     rgb_image, depth = renderer.render(R, t)
     renderer.cleanup()
 
     cv2.imshow("Rendered Image", rgb_image[..., ::-1]  )
-    cv2.imshow("Depth Image", depth)
+    mask = depth > 0
+    depth_norm = np.zeros_like(depth, dtype=float)
+    depth_norm[mask] = (depth[mask] - depth[mask].min()) / (depth[mask].max() - depth[mask].min())
+
+    cv2.imshow("Depth Image", depth_norm)
     cv2.waitKey(0)
     cv2.destroyAllWindows()
+
+    '''import open3d as o3d
+    depth_o3d = o3d.geometry.Image(depth.astype(np.float32))
+    rgb_o3d   = o3d.geometry.Image(rgb_image.astype(np.uint8))
+
+    rgbd = o3d.geometry.RGBDImage.create_from_color_and_depth(
+        color=rgb_o3d,
+        depth=depth_o3d,
+        convert_rgb_to_intensity=False,
+        depth_scale=1.0,      # if your depth is already in meters
+        depth_trunc=10.0
+    )
+
+    # --- Use a pinhole camera model ---
+    from pcd_registration import intrinsics_from_K
+    intr = intrinsics_from_K(K, width, height)
+
+    # --- Create point cloud ---
+    pcd = o3d.geometry.PointCloud.create_from_rgbd_image(
+        rgbd,
+        intr
+    )
+
+    # Flip for Open3D coordinate system (optional)
+    pcd.transform([[1, 0, 0, 0],
+                [0,-1, 0, 0],
+                [0, 0,-1, 0],
+                [0, 0, 0, 1]])
+    
+    pcd_down = pcd.voxel_down_sample(voxel_size=0.005)
+
+    # --- Visualize ---
+    o3d.visualization.draw_geometries([pcd_down])
+    
+
+    voxel_size = 0.005  # adjust as needed
+
+    voxel_grid = o3d.geometry.VoxelGrid.create_from_point_cloud(
+        pcd_down,       # your downsampled point cloud
+        voxel_size=voxel_size
+    )
+    o3d.visualization.draw_geometries([voxel_grid])'''
+
