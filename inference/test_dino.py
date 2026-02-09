@@ -8,9 +8,9 @@ import numpy as np
 import cv2
 import torch
 
-from core.dino import load_dino, train_PCA, precompute_embeddings, dense_filtering, get_patch_features
+from core.dino import load_dino, train_PCA, precompute_embeddings, get_patch_features
 from core.dino import backproject_centers_to_pcd, sparse_filtering, resize_obj, gather_data
-from core.pcd_registration import visualize_correspondences, ransac_filtering_error
+from core.pcd_registration import ransac_filtering_error
 from core.rendering import OffscreenRenderer, render_candidates, composite_renderings_on_img
 from core.utils import load_camera_parameters, get_bbox
 
@@ -91,7 +91,7 @@ def plot_k(img, renderer, embeddings, topk_idx, max_k=5):
     plt.tight_layout()
     plt.show()
 
-def main(vis=False):
+def main(vis=False, onboarding=False):
     #1- Load Image sample and GT mask from dataset and CAD model
     dataset = 'lmo'
     model3D_folder = f"datasets/{dataset}/models_eval"
@@ -120,7 +120,6 @@ def main(vis=False):
     masked_depth = cv2.bitwise_and(depth, depth, mask=mask)
 
     #2- Onboarding
-    onboarding = False
     if onboarding:
         im_size=480
         K_render =K.copy()
@@ -163,7 +162,7 @@ def main(vis=False):
     p1, m1= get_patch_features(dino_model, img_crop, mask_crop, pca_components=pca_comp, pca_mean=pca_mean, layer_index=layer_index, image_size=im_size)
     if vis:
         pca_image = dino_pca_viz(dino_model, img_crop, mask_crop)
-        cv2.imwrite("paper_images/scene_dino.png", (pca_image * 255).astype(np.uint8))
+        #cv2.imwrite("paper_images/scene_dino.png", (pca_image * 255).astype(np.uint8))
         cv2.imshow("Ransac", pca_image)
         cv2.waitKey(0)
         cv2.destroyAllWindows()
@@ -202,7 +201,7 @@ def main(vis=False):
         renderer = OffscreenRenderer(K, width, height)
         renderer.load_object(obj_path, scale=scale)
         rgb_final = composite_renderings_on_img(img, best_T, renderer)
-        cv2.imwrite("paper_images/Figure_final.png", rgb_final)
+        #cv2.imwrite("paper_images/Figure_final.png", rgb_final)
         cv2.imshow("Ransac", rgb_final)
         cv2.waitKey(0)
         cv2.destroyAllWindows()
@@ -219,5 +218,5 @@ if __name__ == "__main__":
     # Careful! Precomputation Required from Onboarding script!
     # Numba & Torch Warm-Up functions run to measure proper times
 
-    main(vis=True)
+    main(vis=True, onboarding=False)
     

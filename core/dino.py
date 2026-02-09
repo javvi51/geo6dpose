@@ -1,6 +1,6 @@
 import numpy as np
 from transformers import AutoModel
-from sklearn.decomposition import PCA, IncrementalPCA
+from sklearn.decomposition import IncrementalPCA
 import cv2, PIL
 import torch
 from torch.utils.data import Dataset, DataLoader
@@ -8,7 +8,7 @@ import torch.nn.functional as F
 import torchvision.transforms.functional as TF
 from scipy.spatial.transform import Rotation as R
 
-from core.utils import clean_depth, rot_angle
+from core.utils import clean_depth
 
 # region Dinov3 utils
 def resize_obj(rgb, mask, depth, bbox, K, im_size= 480, margin=100):
@@ -204,7 +204,7 @@ def backproject_centers_to_pcd(depth, mask, K, patch_size):
 
 #Dense Correspondence of templates
 
-def rotations_to_eulers_deg(Ts):
+def _rotations_to_eulers_deg(Ts):
     """
     Ts: (N,4,4) array of transforms (or (N,3,3) rotations)
     returns: (N,3) array of Euler angles [azimuth (Z), elevation (Y), roll (X)] in degrees
@@ -227,7 +227,7 @@ def rotations_to_eulers_deg(Ts):
     # reorder to (az, el, roll)
     return eulers  # columns: [az, el, roll]
 
-def bin_rotations(eulers, n_az=12, n_el=6, n_roll=4):
+def _bin_rotations(eulers, n_az=12, n_el=6, n_roll=4):
     """Divide SO(3) into sectors based on Euler angles."""
     az_edges = np.linspace(-180, 180, n_az + 1)
     el_edges = np.linspace(-90, 90, n_el + 1)
@@ -240,7 +240,7 @@ def bin_rotations(eulers, n_az=12, n_el=6, n_roll=4):
     sector_id = az_bins + n_az * (el_bins + n_el * roll_bins)
     return sector_id
 
-def compute_similarity_scores(p1, m1, p2s, m2s, batch_size=256, device="cuda"):
+def _compute_similarity_scores(p1, m1, p2s, m2s, batch_size=256, device="cuda"):
     """
     Compute dense similarity maps between a scene feature map (p1, m1)
     and multiple template embeddings (p2s, m2s).
@@ -318,7 +318,7 @@ def dense_filtering(
         return []
 
     # 1️⃣ Compute dense similarity scores
-    scores, _ = compute_similarity_scores(p1, m1, p2s, m2s, batch_size, device)
+    scores, _ = _compute_similarity_scores(p1, m1, p2s, m2s, batch_size, device)
 
     # 2️⃣ Geometric voting (pose-smoothing)
     sigma = np.deg2rad(sigma_deg)
@@ -326,10 +326,10 @@ def dense_filtering(
     voted_scores = (weights @ scores) / (weights.sum(axis=1) + 1e-8)
 
     # 3️⃣ Convert rotations to Euler angles
-    eulers = rotations_to_eulers_deg(embeddings["T"])
+    eulers = _rotations_to_eulers_deg(embeddings["T"])
 
     # 4️⃣ Divide SO(3) space into bins
-    sector_id = bin_rotations(eulers)
+    sector_id = _bin_rotations(eulers)
 
     # 5️⃣ Pick top-scoring template per sector
     sector_map = {}
@@ -344,7 +344,7 @@ def dense_filtering(
     return topk_idx
 
 #Find correspondences between top-k templates and scene
-def prepare_template_batches(embeddings, topk_idx, D, device):
+def _prepare_template_batches(embeddings, topk_idx, D, device):
     """Pad and batch template points and features to the same length."""
     pts_list, feats_list, valid_mask = [], [], []
     max_Nt = max(len(embeddings["pts"][i]) for i in topk_idx)
@@ -379,7 +379,7 @@ def prepare_template_batches(embeddings, topk_idx, D, device):
         torch.stack(valid_mask)   # (B, max_Nt)
     )
 
-def mutual_consistency(sim, valid_mask, sim_thres):
+def _mutual_consistency(sim, valid_mask, sim_thres):
     """Perform mutual consistency filtering and return masks + scores."""
     sim_vals_st, sim_idx_st = sim.max(dim=2)
     sim_vals_ts, sim_idx_ts = sim.max(dim=1)
@@ -399,7 +399,7 @@ def mutual_consistency(sim, valid_mask, sim_thres):
 
     return mutual_mask, sim_vals_st, sim_idx_st
 
-def score_templates(mutual_mask, sim_vals_st, alpha):
+def _score_templates(mutual_mask, sim_vals_st, alpha):
     """Compute ranking scores for each template."""
     N_s = mutual_mask.shape[1]
     vote_ratio = mutual_mask.sum(dim=1).float() / N_s
@@ -415,14 +415,14 @@ def sparse_filtering(embeddings, topk_idx, pts1, p1, device="cuda", sim_thres=0.
     feats1 = p1.flatten(1).T[pts_idx].to(device)
     N_s, D = feats1.shape
 
-    feats_temp, pts_temp, valid_mask = prepare_template_batches(embeddings, topk_idx, D, device)
+    feats_temp, pts_temp, valid_mask = _prepare_template_batches(embeddings, topk_idx, D, device)
 
     #Compute similarity
     sim = torch.einsum('sd,btd->bst', feats1, feats_temp)
     sim.masked_fill_(~valid_mask.unsqueeze(1), -1e9)
 
-    mutual_mask, sim_vals_st, sim_idx_st = mutual_consistency(sim, valid_mask, sim_thres)
-    score = score_templates(mutual_mask, sim_vals_st, alpha)
+    mutual_mask, sim_vals_st, sim_idx_st = _mutual_consistency(sim, valid_mask, sim_thres)
+    score = _score_templates(mutual_mask, sim_vals_st, alpha)
 
     # --- Get top-k templates ---
     topk_scores, topk_sel = torch.topk(score, k=min(k, len(score)))

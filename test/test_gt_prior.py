@@ -23,7 +23,7 @@ from core.dino import load_dino, resize_obj, get_patch_features, dense_filtering
 from core.dino import backproject_centers_to_pcd, sparse_filtering
 from core.pcd_registration import intrinsics_from_K, icp_refine_from_zbuffer, pointcloud_from_depth, ransac_filtering_error, visualize_correspondences
 
-from test_dino import run_warm_up_silent
+from inference.test_dino import run_warm_up_silent
 
 #region Helper Functions
 

@@ -189,69 +189,7 @@ def rot_angle(Ra, Rb):
     val = np.clip((np.trace(R_rel) - 1.0) / 2.0, -1.0, 1.0)
     return np.arccos(val)
 
-#PPF Utils
-def save_ppf_npz(filepath, hash_keys, hash_vals, model_points, meta):
-    """
-    Save preprocessed NumPy hash table for PPF (Numba-friendly).
-    hash_keys: (n_keys, key_dim) int32
-    hash_vals: (n_keys, max_entries, 3) float32
-    """
-    np.savez_compressed(
-        filepath,
-        hash_keys=hash_keys,
-        hash_vals=hash_vals,
-        model_points=model_points,
-        meta=np.array([json.dumps(meta)], dtype=object)
-    )
-
-def load_ppf_npz(filepath):
-    """
-    Load preprocessed NumPy hash table for PPF (Numba-friendly).
-    Returns: hash_keys, hash_vals, model_points, meta
-    """
-    data = np.load(filepath, allow_pickle=True)
-    hash_keys = data['hash_keys']
-    hash_vals = data['hash_vals']
-    model_points = data['model_points']
-    meta = json.loads(data['meta'][0])
-    return hash_keys, hash_vals, model_points, meta
-
 #Dino Utils
-
-def draw_uv_points(image, uv_points, color=(0, 255, 0), radius=1, thickness=-1, copy=True, label=None):
-    """
-    Draws UV (pixel) points on top of an image.
-
-    Args:
-        image: np.ndarray (H, W, 3) RGB or BGR image
-        uv_points: np.ndarray (N, 2) array of (u, v) pixel coordinates
-        color: tuple (B, G, R) color for the points
-        radius: int, radius of each circle
-        thickness: -1 for filled circle
-        copy: whether to copy image before drawing
-        label: optional text to draw in corner
-    Returns:
-        img_vis: np.ndarray with points drawn
-    """
-    if image.dtype != np.uint8:
-        image = (image * 255).astype(np.uint8)
-    img_vis = image.copy() if copy else image
-
-    # Convert to int pixel coordinates
-    uv_int = np.round(uv_points).astype(int)
-    h, w = img_vis.shape[:2]
-
-    for (u, v) in uv_int:
-        if 0 <= u < w and 0 <= v < h:
-            cv2.circle(img_vis, (u, v), radius, color, thickness)
-
-    if label is not None:
-        cv2.putText(img_vis, label, (10, 30), cv2.FONT_HERSHEY_SIMPLEX,
-                    1.0, (255, 255, 255), 2, cv2.LINE_AA)
-
-    cv2.imshow('whatever', img_vis)
-    cv2.waitKey(0)
-    cv2.destroyAllWindows()
 
 def project_pts(image, corr_crop, depth, K, res_utils, depth_median, diameter, scale=0.001, ):
 
@@ -303,74 +241,6 @@ def transform_points_inverse(points, T, scale=0.001):
 
     points_h = np.c_[points, np.ones(len(points))]
     return (T_inv @ points_h.T).T[:, :3]
-
-#Fuse Correspondences
-def check_corr_consistency(corr_model, corr_scene, sample_size=200, tol=0.01):
-    n = len(corr_model)
-    if n < 3:
-        return 0.0  # too few points
-
-    idxs = np.random.choice(n, min(sample_size, n), replace=False)
-    diffs = []
-
-    for i in range(len(idxs) - 1):
-        a, b = idxs[i], idxs[i + 1]
-        dm = np.linalg.norm(corr_model[a] - corr_model[b])
-        ds = np.linalg.norm(corr_scene[a] - corr_scene[b])
-        if dm < 1e-6 or ds < 1e-6:
-            continue
-        diffs.append(abs(dm - ds))
-
-    diffs = np.array(diffs)
-    return np.mean(diffs < tol)
-
-def fuse_corresp(diameter, corr_model_dino, corr_scene_dino, w_dino, corr_model_ppf, corr_scene_ppf, w_ppf):
-    """
-    Fuse two sets of correspondences (e.g., DINO + PPF).
-
-    Args:
-        corr_model_dino: (N1, 3) array of 3D model points (from DINO)
-        corr_scene_dino: (N1, 3) array of 3D scene points (from DINO)
-        corr_model_ppf:  (N2, 3) array of 3D model points (from PPF)
-        corr_scene_ppf:  (N2, 3) array of 3D scene points (from PPF)
-
-    Returns:
-        corr_scene_fused: (N1 + N2, 3) fused scene points
-        corr_model_fused: (N1 + N2, 3) fused model points
-    """
-    
-    # Check geometric consistency for correspondences, build a consistency ratio 0-1
-    # Multiply consistency ratio with normalized votes (ppf) and sim (dino)
-    if len(corr_model_dino) > 3:
-        r_dino = check_corr_consistency(corr_model_dino, corr_scene_dino, tol=0.05*diameter)
-        g_dino = w_dino * r_dino
-    else:
-        r_dino = 0.0
-        g_dino = []
-
-    if len(corr_model_ppf) > 3:  
-        r_ppf = check_corr_consistency(corr_model_ppf, corr_scene_ppf, tol=0.05*diameter)
-        g_ppf = w_ppf * r_ppf
-    else:
-        r_ppf = 0.0
-        g_ppf = []
-
-    #Concatenate and normalize
-    g_fused = np.concatenate([g_dino, g_ppf], axis=0) if len(g_dino) or len(g_ppf) else np.array([], dtype=np.float32)
-    if len(g_fused):
-        g_fused = g_fused / (np.max(g_fused) + 1e-6)
-
-    # Ensure arrays are numpy and 2D
-    corr_model_dino = np.asarray(corr_model_dino).reshape(-1, 3)
-    corr_scene_dino = np.asarray(corr_scene_dino).reshape(-1, 3)
-    corr_model_ppf  = np.asarray(corr_model_ppf).reshape(-1, 3)
-    corr_scene_ppf  = np.asarray(corr_scene_ppf).reshape(-1, 3)
-
-    # Concatenate along first axis
-    corr_model_fused = np.concatenate([corr_model_dino, corr_model_ppf], axis=0)
-    corr_scene_fused = np.concatenate([corr_scene_dino, corr_scene_ppf], axis=0)
-
-    return corr_scene_fused, corr_model_fused, g_fused, r_dino, r_ppf
 
 # RANSAC failsafe
 

@@ -1,8 +1,16 @@
 numpy
 opencv-python
 PyYAML
-fake-bpy-module
-blenderproc
-ultralytics
+transformers
+scikit-learn
+scipy
+pillow
+matplotlib
+numba
 pycocotools
 plyfile
+PyOpenGL
+glfw
+
+# Install torch and torchvision following instructions at https://pytorch.org/
+#Install open3d using Conda: conda install conda-forge::open3d

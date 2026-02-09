@@ -14,11 +14,11 @@ import time
 
 from core.rendering import OffscreenRenderer, composite_renderings_on_img
 from core.utils import load_camera_parameters, save_results_to_csv, failsafe_pose, detect_extension
-from core.dino import load_dino, resize_obj, get_patch_features, dense_filtering
+from core.dino import load_dino, resize_obj, get_patch_features
 from core.dino import backproject_centers_to_pcd, sparse_filtering
-from core.pcd_registration import intrinsics_from_K, icp_refine_from_zbuffer, pointcloud_from_depth, ransac_filtering_error, ransac_filtering
+from core.pcd_registration import intrinsics_from_K, icp_refine_from_zbuffer, pointcloud_from_depth, ransac_filtering_error
 
-from test_dino import run_warm_up_silent 
+from inference.test_dino import run_warm_up_silent 
 from test_gt_prior import plot_k, parse_args
 from collections import defaultdict
 #region Helper Functions
