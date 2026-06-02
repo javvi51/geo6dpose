@@ -175,10 +175,10 @@ def main(vis=False, onboarding=False):
     #topk_idx = dense_filtering(embeddings, p1, m1, k=5)
     topk_idx = np.arange(len(embeddings['p']))
     time_d = time.time() - start
-    print(f"Get patch features time: {time_d:>8.4f} s")
+    #print(f"Get patch features time: {time_d:>8.4f} s")
 
-    if vis:
-        plot_k(img_crop, renderer, embeddings, topk_idx)
+    #if vis:
+     #   plot_k(img_crop, renderer, embeddings, topk_idx)
     start = time.time()
     #6- Backproject the features into a 3d pointcloud of the scene
     pts1 = backproject_centers_to_pcd(depth_crop, mask_crop, res_utils["K_scaled"], patch_size)

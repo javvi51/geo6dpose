@@ -2,7 +2,7 @@
 
 set -e
 
-DATASET="hb"
+DATASET="lmo"
 
 run_exp() {
   echo "===== Running: $* ====="
@@ -12,43 +12,43 @@ run_exp() {
 
 #run_exp python test/wipe_onboarding.py --dataset "$DATASET" --force
 #DATASET="tless"
+run_exp python test/onboarding.py --dataset "$DATASET" --dino_model facebook/dinov2-base --pca 256 --layer_index 9 --alpha 25 --delta 60
+#run_exp python test/postprocess_cnos_w_conf.py --dataset "$DATASET"
+run_exp python test/test_cnos_prior.py --dataset "$DATASET" --no-refine
+#run_exp python test/test_gt_prior.py --dataset "$DATASET" --no-refine
+#run_exp python test/wipe_onboarding.py --dataset "$DATASET" --force
+
+#DATASET="tudl"
 #run_exp python test/onboarding.py --dataset "$DATASET" --dino_model facebook/dinov2-base --pca 256 --layer_index 9 --alpha 25 --delta 60
 #run_exp python test/postprocess_cnos_w_conf.py --dataset "$DATASET"
 #run_exp python test/test_cnos_prior.py --dataset "$DATASET" --no-refine
 #run_exp python test/test_gt_prior.py --dataset "$DATASET" --no-refine
 #run_exp python test/wipe_onboarding.py --dataset "$DATASET" --force
 
-DATASET="tudl"
-run_exp python test/onboarding.py --dataset "$DATASET" --dino_model facebook/dinov2-base --pca 256 --layer_index 9 --alpha 25 --delta 60
-run_exp python test/postprocess_cnos_w_conf.py --dataset "$DATASET"
-run_exp python test/test_cnos_prior.py --dataset "$DATASET" --no-refine
-run_exp python test/test_gt_prior.py --dataset "$DATASET" --no-refine
-run_exp python test/wipe_onboarding.py --dataset "$DATASET" --force
+#DATASET="icbin"
+#run_exp python test/onboarding.py --dataset "$DATASET" --dino_model facebook/dinov2-base --pca 256 --layer_index 9 --alpha 25 --delta 60
+#run_exp python test/postprocess_cnos_w_conf.py --dataset "$DATASET"
+#run_exp python test/test_cnos_prior.py --dataset "$DATASET" --no-refine
+#run_exp python test/test_gt_prior.py --dataset "$DATASET" --no-refine
+#run_exp python test/wipe_onboarding.py --dataset "$DATASET" --force
 
-DATASET="icbin"
-run_exp python test/onboarding.py --dataset "$DATASET" --dino_model facebook/dinov2-base --pca 256 --layer_index 9 --alpha 25 --delta 60
-run_exp python test/postprocess_cnos_w_conf.py --dataset "$DATASET"
-run_exp python test/test_cnos_prior.py --dataset "$DATASET" --no-refine
-run_exp python test/test_gt_prior.py --dataset "$DATASET" --no-refine
-run_exp python test/wipe_onboarding.py --dataset "$DATASET" --force
+#DATASET="ycbv"
+#run_exp python test/onboarding.py --dataset "$DATASET" --dino_model facebook/dinov2-base --pca 256 --layer_index 9 --alpha 25 --delta 60
+#run_exp python test/postprocess_cnos_w_conf.py --dataset "$DATASET"
+#run_exp python test/test_cnos_prior.py --dataset "$DATASET" --no-refine
+#run_exp python test/test_gt_prior.py --dataset "$DATASET" --no-refine
+#run_exp python test/wipe_onboarding.py --dataset "$DATASET" --force
 
-DATASET="ycbv"
-run_exp python test/onboarding.py --dataset "$DATASET" --dino_model facebook/dinov2-base --pca 256 --layer_index 9 --alpha 25 --delta 60
-run_exp python test/postprocess_cnos_w_conf.py --dataset "$DATASET"
-run_exp python test/test_cnos_prior.py --dataset "$DATASET" --no-refine
-run_exp python test/test_gt_prior.py --dataset "$DATASET" --no-refine
-run_exp python test/wipe_onboarding.py --dataset "$DATASET" --force
+#DATASET="itodd"
+#run_exp python test/onboarding.py --dataset "$DATASET" --dino_model facebook/dinov2-base --pca 256 --layer_index 9 --alpha 25 --delta 60
+#run_exp python test/postprocess_cnos_w_conf.py --dataset "$DATASET"
+#run_exp python test/test_cnos_prior.py --dataset "$DATASET" --no-refine
+#run_exp python test/wipe_onboarding.py --dataset "$DATASET" --force
 
-DATASET="itodd"
-run_exp python test/onboarding.py --dataset "$DATASET" --dino_model facebook/dinov2-base --pca 256 --layer_index 9 --alpha 25 --delta 60
-run_exp python test/postprocess_cnos_w_conf.py --dataset "$DATASET"
-run_exp python test/test_cnos_prior.py --dataset "$DATASET" --no-refine
-run_exp python test/wipe_onboarding.py --dataset "$DATASET" --force
-
-DATASET="tless"
-run_exp python test/onboarding.py --dataset "$DATASET" --dino_model facebook/dinov2-base --pca 256 --layer_index 9 --alpha 25 --delta 60
-run_exp python test/postprocess_cnos_w_conf.py --dataset "$DATASET"
-run_exp python test/test_cnos_prior.py --dataset "$DATASET" --no-refine
+#DATASET="tless"
+#run_exp python test/onboarding.py --dataset "$DATASET" --dino_model facebook/dinov2-base --pca 256 --layer_index 9 --alpha 25 --delta 60
+#run_exp python test/postprocess_cnos_w_conf.py --dataset "$DATASET"
+#run_exp python test/test_cnos_prior.py --dataset "$DATASET" --no-refine
 #PCA ABLATION
 #Small dino, PCA 64
 #python test/onboarding.py --dataset "$DATASET" --dino_model facebook/dinov3-vits16-pretrain-lvd1689m --pca 64
